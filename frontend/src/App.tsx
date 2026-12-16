@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import {
   BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, FlaskConical,
   Gamepad2, LayoutDashboard, LibraryBig, Lightbulb, MonitorPlay, Orbit,
@@ -8,19 +8,21 @@ import type { LucideIcon } from 'lucide-react'
 import { api, type EngineEvent } from './api'
 import { useEngine } from './useEngine'
 import { ErrorBoundary } from './ErrorBoundary'
+import { lazyPage } from './lazyPage'
 import { DeviceGate } from './Offline'
 import { StatusBanner } from './components/StatusBanner'
 import { Toast } from './components/Toast'
 import Overview from './pages/Overview'
-import TriggerLab from './pages/TriggerLab'
-import PresetLibrary from './pages/PresetLibrary'
-import GameLibrary from './pages/GameLibrary'
-import Macros from './pages/Macros'
-import Lights from './pages/Lights'
-import Screen from './pages/Screen'
-import ExpLab from './pages/ExpLab'
-import Motion from './pages/Motion'
-import Settings from './pages/Settings'
+// 总览随入口加载；其他页面首次挂载时才请求各自的代码。
+const TriggerLab = lazyPage(() => import('./pages/TriggerLab'))
+const PresetLibrary = lazyPage(() => import('./pages/PresetLibrary'))
+const GameLibrary = lazyPage(() => import('./pages/GameLibrary'))
+const Macros = lazyPage(() => import('./pages/Macros'))
+const Lights = lazyPage(() => import('./pages/Lights'))
+const Screen = lazyPage(() => import('./pages/Screen'))
+const ExpLab = lazyPage(() => import('./pages/ExpLab'))
+const Motion = lazyPage(() => import('./pages/Motion'))
+const Settings = lazyPage(() => import('./pages/Settings'))
 
 type PageId = 'overview' | 'lab' | 'presets' | 'games' | 'macros' | 'lights' | 'screen' | 'motion' | 'explab' | 'settings'
 
@@ -265,16 +267,20 @@ export default function App() {
         <div className="min-h-0 flex-1 overflow-y-auto p-6">
           <div key={page} className="anim-page mx-auto w-full max-w-[1120px]">
             <ErrorBoundary page={page}>
-              {page === 'overview' && <Overview snap={snap} events={events} onPanic={doPanic} />}
-              {page === 'lab' && <TriggerLab snap={snap} />}
-              {page === 'presets' && <PresetLibrary snap={snap} />}
-              {page === 'games' && <GameLibrary />}
-              {page === 'macros' && <Macros events={events} online={online} />}
-              {page === 'lights' && <DeviceGate online={online}><Lights /></DeviceGate>}
-              {page === 'screen' && <DeviceGate online={online}><Screen events={events} /></DeviceGate>}
-              {page === 'motion' && <Motion />}
-              {page === 'explab' && <ExpLab />}
-              {page === 'settings' && <Settings />}
+              <Suspense fallback={
+                <div role="status" className="card p-4 text-[12px] text-text-mid">正在加载页面…</div>
+              }>
+                {page === 'overview' && <Overview snap={snap} events={events} onPanic={doPanic} />}
+                {page === 'lab' && <TriggerLab snap={snap} />}
+                {page === 'presets' && <PresetLibrary snap={snap} />}
+                {page === 'games' && <GameLibrary />}
+                {page === 'macros' && <Macros events={events} online={online} />}
+                {page === 'lights' && <DeviceGate online={online}><Lights /></DeviceGate>}
+                {page === 'screen' && <DeviceGate online={online}><Screen events={events} /></DeviceGate>}
+                {page === 'motion' && <Motion />}
+                {page === 'explab' && <ExpLab />}
+                {page === 'settings' && <Settings />}
+              </Suspense>
             </ErrorBoundary>
           </div>
         </div>

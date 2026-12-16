@@ -1,6 +1,7 @@
 // 全局错误边界：页面渲染崩溃不再黑屏，错误文本直接上屏 + 上报后端日志（apex5.log）。
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { api } from './api'
+import { PageLoadError } from './lazyPage'
 
 interface Props { children: ReactNode; page: string }
 interface State { error: Error | null }
@@ -24,6 +25,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.error) return this.props.children
+    // React.lazy 会缓存失败，单独重置错误边界不会重新请求页面代码。
+    const loadFailed = this.state.error instanceof PageLoadError
     return (
       <div className="card p-4 text-[12px] leading-relaxed">
         <div className="mb-2 font-medium text-err">页面渲染出错（{this.props.page}）</div>
@@ -32,8 +35,8 @@ export class ErrorBoundary extends Component<Props, State> {
           {this.state.error.stack ?? ''}
         </pre>
         <button className="btn mt-3 !px-3 !py-1.5 text-[12px]"
-          onClick={() => this.setState({ error: null })}>
-          重试
+          onClick={() => loadFailed ? window.location.reload() : this.setState({ error: null })}>
+          {loadFailed ? '重新加载应用' : '重试'}
         </button>
       </div>
     )
