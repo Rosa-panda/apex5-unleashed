@@ -62,8 +62,13 @@ class Diagnostics:
             raise RuntimeError("设备不在线")
         return self.sampler.start(seconds)
 
+    ADC_CALIB_ENABLED = False      # v0.4.4 下架：报文未经真机验证，出错用户救不回来
+
     def adc_calib(self, stage):
-        """cmd240：stage 'start'|'stop'。校准期间不要碰摇杆（RESEARCH 推断，UI 标注待验）。"""
+        """cmd240：stage 'start'|'stop'。校准期间不要碰摇杆（RESEARCH 推断，UI 标注待验）。
+        v0.4.4 起默认关闭（ADC_CALIB_ENABLED），真机核实流程后再开。"""
+        if not self.ADC_CALIB_ENABLED:
+            raise RuntimeError("ADC 校准本版已下架（cmd240 未经真机验证）")
         if not self.engine.online:
             raise RuntimeError("设备不在线")
         payload = bytes([1 if stage == "start" else 2])

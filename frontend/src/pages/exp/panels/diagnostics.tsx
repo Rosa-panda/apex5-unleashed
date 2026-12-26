@@ -51,9 +51,9 @@ export function DiagnosticsPanel() {
         </div>
       )}
       <Row label="校准">
-        <button className={BTN} onClick={() => api.expDiag('adccalib', { stage: 'start' }).then(() => flash('✓ 校准开始：松开摇杆别碰')).catch(e => flash('', e))}>ADC 开始</button>
-        <button className={BTN} onClick={() => api.expDiag('adccalib', { stage: 'stop' }).then(() => flash('✓ 校准结束')).catch(e => flash('', e))}>结束</button>
-        <span className="text-[10px] text-amber-300">报文细节待真机核（cmd240）</span>
+        <span className="text-[10px] text-amber-300">
+          ADC 校准本版已下架（cmd240 没经过真机验证，出错没法自救）。需要校准请用飞智空间站的测试页。
+        </span>
       </Row>
       <Row label="自动校准">
         <button className={BTN} onClick={() => api.expDiag('autocal', { on: true }).then(() => flash('✓ 已开')).catch(e => flash('', e))}>开</button>

@@ -44,6 +44,16 @@ export const TARGET_NAMES: Record<number, string> = {
 }
 export const TURBO_MODES = ['关', '按住连发', '开关切换']
 
+// ---- 摇杆 bank 合理性（与后端 profile.stick_bank_problem 同款；bank 为输出百分比 -50..100） ----
+export function stickBankProblem(bank: number[]): string | null {
+  if (!bank || bank.length !== 9 || bank.some(v => v > 100)) return null
+  if (bank[0] > 10) return `摇杆在中心就输出 ${bank[0]}%（会一直推着、不回中）`
+  if (bank.some((v, i) => i > 0 && v < bank[i - 1])) return '曲线不是单调上升（推得越多输出反而越小）'
+  if (bank[2] >= 100) return '推到 25% 以内就满输出（极度灵敏，像漂移）'
+  if (bank[8] < 50) return `推到底只输出 ${bank[8]}%（摇杆几乎没反应）`
+  return null
+}
+
 // ---- 摇杆曲线源形式（与后端 stick_nodes 同款，画图用） ----
 function stickNodes(center: number, edge: number, p1: [number, number], p2: [number, number]) {
   const start: [number, number] = center > 0 ? [center, 0] : [0, -center]
