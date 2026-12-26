@@ -19,6 +19,7 @@ import Macros from './pages/Macros'
 import Lights from './pages/Lights'
 import Screen from './pages/Screen'
 import ExpLab from './pages/ExpLab'
+import { useExpLabVisible } from './explabPref'
 import Motion from './pages/Motion'
 import Settings from './pages/Settings'
 
@@ -54,6 +55,9 @@ const PAGE_META: Record<PageId, { title: string; sub: string }> = {
 
 export default function App() {
   const [page, setPage] = useState<PageId>('overview')
+  const showLab = useExpLabVisible()
+  const nav = showLab ? NAV : NAV.filter(n => n.id !== 'explab')
+  useEffect(() => { if (!showLab && page === 'explab') setPage('settings') }, [showLab, page])
   const { snap, connected, events } = useEngine()
   const [panicFlash, setPanicFlash] = useState(false)
   const [toast, setToast] = useState('')
@@ -142,9 +146,9 @@ export default function App() {
         </div>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 pb-2">
-          {NAV.map(({ id, label, icon: Icon, group }, i) => (
+          {nav.map(({ id, label, icon: Icon, group }, i) => (
             <div key={id}>
-              {group && (i === 0 || NAV[i - 1].group !== group) && (
+              {group && (i === 0 || nav[i - 1].group !== group) && (
                 <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[.22em] text-text-faint">
                   {group}
                 </div>
@@ -273,7 +277,7 @@ export default function App() {
               {page === 'lights' && <DeviceGate online={online}><Lights /></DeviceGate>}
               {page === 'screen' && <DeviceGate online={online}><Screen events={events} /></DeviceGate>}
               {page === 'motion' && <Motion />}
-              {page === 'explab' && <ExpLab />}
+              {page === 'explab' && showLab && <ExpLab />}
               {page === 'settings' && <Settings />}
             </ErrorBoundary>
           </div>

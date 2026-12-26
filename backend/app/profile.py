@@ -1,10 +1,13 @@
 # 档案 blob 编辑全家桶（ADR-027，体验区）：turbo / 摇杆曲线 / 扳机行程 / 体感固件层 /
 # 握把震动 / 标题 / 四槽快切 / Switch 银行 / 恢复出厂。
 # 字节布局全部照抄 openflydigi/mapping.py（原文研读 2026-09-20，ADR-027 D2）：
-#   键表 13+id*3 = [target, turbo, freq]；摇杆核心块 109（7B 源形式）+ bank 790
-#   （12B，固件只播它）；扳机曲线 123（7B，满量 255）；motion 137（8B）；握把震动 145
+#   键表 13+id*3 = [target, turbo, freq]；摇杆核心块 109（7B 源形式
+#   [type, center, p1x, p1y, p2x, p2y, end]，与扳机块同结构）+ extra 790
+#   （12B [type, bank×9, isRound, edge]，固件只播 bank）；扳机曲线 123（7B，满量 255）；motion 137（8B）；握把震动 145
 #   （9B，反逻辑开关）；data_version 225；标题 770（UTF-16LE 20B）。
 # 读写通路走 extkeys.Pad（第二句柄，Windows 多句柄复制输入，与引擎读线程并存）。
+import os
+import re
 import struct
 import threading
 import time
@@ -150,11 +153,15 @@ def parse_profile(blob):
     for side, sid in SIDE_IDS.items():
         core = blob[OFF_JOYSTICK_CURVE + sid * 7: OFF_JOYSTICK_CURVE + sid * 7 + 7]
         extra = blob[OFF_JOYSTICK_EXTRA + sid * 12: OFF_JOYSTICK_EXTRA + sid * 12 + 12]
+        # v0.4.4 修正：核心块是 [type, center, p1x, p1y, p2x, p2y, end]，edge 在 extra
+        # 尾字节（openflydigi codecs/legacy/curves.py；出厂 00 00 3f 3f 7f 7f 7f 即默认直线）。
+        # 旧版把 edge 当成核心块第 3 字节，出厂手柄会读出 edge=63（假的）。
         out["sticks"][side] = {
-            "type": core[0], "center": _signed(core[1]), "edge": _signed(core[2]),
-            "points": [core[3], core[4], core[5], core[6]],
+            "type": core[0], "center": _signed(core[1]), "edge": _signed(extra[11]),
+            "points": [core[2], core[3], core[4], core[5]], "end": core[6],
             "is_not_stick": _signed(core[1]) == CENTER_NOT_A_STICK,
-            "bank": [b - 50 for b in extra[1:10]], "is_round": extra[10]}
+            "bank": [b - 50 for b in extra[1:10]], "is_round": extra[10],
+            "bank_problem": stick_bank_problem(extra[1:10]) if core[1] <= BIPOLAR_MAX else None}
         tc = blob[OFF_TRIGGER_CURVE + sid * 7: OFF_TRIGGER_CURVE + sid * 7 + 7]
         out["triggers"][side] = {"type": tc[0], "zero": tc[1], "end": tc[6],
                                  "points": [tc[2], tc[3], tc[4], tc[5]]}
@@ -188,30 +195,81 @@ def set_stick(blob, side, preset=None, center=0, edge=0, point1=(63, 63),
               point2=(127, 127), is_round=None):
     """摇杆曲线：核心块（源形式）+ 编译 bank 一起写——只写核心块是会动的假滑条
     （固件只播 bank，真机实证）。center/edge 只收 0..100（负值官方读写器编码不一致，拒写）。
-    编辑任意参数后 type 一律 CURVE_CUSTOM（官方同款）。"""
+    编辑任意参数后 type 一律 CURVE_CUSTOM（官方同款）。
+
+    v0.4.4：选预设 = 选整条曲线，center/edge 一律归零（空间站同款，openflydigi 同款）。
+    旧版前端给预设传了 edge=127 → 截成 100 → bank 九点全满 → 摇杆在中心就输出 100%，
+    还落 flash。这里不再信任调用方给预设带的 center/edge。
+    两个死区吃同一段行程，center+edge 不超过 100（空间站同款交叉夹紧）。"""
     if side not in SIDE_IDS:
         raise ValueError("side")
     if preset is not None and preset not in STICK_PRESETS:
         raise ValueError("preset")
     if preset is not None and STICK_PRESETS[preset] is not None:
         point1, point2 = STICK_PRESETS[preset]
+        center, edge = 0, 0
         curve_type = preset
     else:
         curve_type = CURVE_CUSTOM
     center = max(0, min(BIPOLAR_MAX, int(center)))
-    edge = max(0, min(BIPOLAR_MAX, int(edge)))
+    edge = max(0, min(BIPOLAR_MAX - center, int(edge)))
     point1 = (max(0, min(127, int(point1[0]))), max(0, min(127, int(point1[1]))))
     point2 = (max(0, min(127, int(point2[0]))), max(0, min(127, int(point2[1]))))
     sid = SIDE_IDS[side]
     core_off = OFF_JOYSTICK_CURVE + sid * 7
-    blob[core_off:core_off + 7] = bytes([curve_type, center, edge,
-                                         point1[0], point1[1], point2[0], point2[1]])
+    core_end = blob[core_off + 6]            # 核心块 end 官方从不写，原样保留（出厂 127）
+    blob[core_off:core_off + 7] = bytes([curve_type, center,
+                                         point1[0], point1[1], point2[0], point2[1], core_end])
     extra_off = OFF_JOYSTICK_EXTRA + sid * 12
-    end_byte = blob[extra_off + 11]          # extra 尾字节官方 UI 从不写，原样保留
     if is_round is None:
         is_round = blob[extra_off + 10]
     bank = stick_bank(center, edge, point1, point2)
-    blob[extra_off:extra_off + 12] = bytes([curve_type] + bank + [1 if is_round else 0, end_byte])
+    blob[extra_off:extra_off + 12] = bytes([curve_type] + bank + [1 if is_round else 0, edge])
+    return blob
+
+
+def reset_sticks(blob):
+    """两侧摇杆恢复出厂直线（预设「默认」）。救被旧版写坏的手柄用。"""
+    for side in SIDE_IDS:
+        set_stick(blob, side, preset=CURVE_DEFAULT)
+    return blob
+
+
+# ---- 写入前合理性检查（v0.4.4）：不管前端传什么，明显会让摇杆「推满不回中」的 bank 一律拒写 ----
+
+BANK_MAX_AT_CENTER = 10        # 摇杆在中心（输入 0%）时输出不得超过 10%
+BANK_FULL_EARLIEST = 2         # 第 3 个采样点（输入 25%）不得已经输出 100%
+
+
+def stick_bank_problem(raw_bank):
+    """raw_bank = extra 里的 9 个原始字节（输出 +50）。返回问题描述，没问题返回 None。
+    含 0xFF（从没写过的老协议档）不判。"""
+    raw = list(raw_bank)
+    if len(raw) != BANK_POINTS or any(v > 150 for v in raw):
+        return None
+    out = [v - 50 for v in raw]
+    if out[0] > BANK_MAX_AT_CENTER:
+        return f"摇杆在中心就输出 {out[0]}%（会一直推着、不回中）"
+    if any(b < a for a, b in zip(out, out[1:])):
+        return "曲线不是单调上升（推得越多输出反而越小）"
+    if out[BANK_FULL_EARLIEST] >= 100:
+        return "推到 25% 以内就满输出（极度灵敏，像漂移）"
+    if out[-1] < 50:
+        return f"推到底只输出 {out[-1]}%（摇杆几乎没反应）"
+    return None
+
+
+def validate_blob(blob):
+    """写手柄前的最后一道闸：两侧摇杆（未被映射走的）bank 必须合理。"""
+    names = {"left": "左摇杆", "right": "右摇杆"}
+    for side, sid in SIDE_IDS.items():
+        if blob[OFF_JOYSTICK_CURVE + sid * 7 + 1] > BIPOLAR_MAX:   # 127 哨兵：映射成键鼠，bank 不参与
+            continue
+        extra_off = OFF_JOYSTICK_EXTRA + sid * 12
+        why = stick_bank_problem(blob[extra_off + 1:extra_off + 10])
+        if why:
+            raise ValueError(f"已拦下这次写入：{names[side]}{why}。"
+                             "可在「设置 → 摇杆漂移 / 推满不回中」点「两侧摇杆恢复出厂直线」修复")
     return blob
 
 
@@ -277,20 +335,89 @@ def normalise_for_switch(blob):
         off = OFF_KEY_TABLE + kid * KEY_ENTRY
         if blob[off] == TARGET_KEYBOARD:
             blob[off] = TARGET_IDENTITY
-    for sid in SIDE_IDS.values():
+    for side, sid in SIDE_IDS.items():
         core = OFF_JOYSTICK_CURVE + sid * 7
         if _signed(blob[core + 1]) == CENTER_NOT_A_STICK:
-            blob[core:core + 7] = bytes([CURVE_DEFAULT, 0, 0, 63, 63, 127, 127])
+            set_stick(blob, side, preset=CURVE_DEFAULT)   # 核心块 + bank 一起回出厂直线
     return blob
 
 
 # ---- 会话：全部 Pad 操作串行化 + 读后恢复活跃槽 ----
 
-class ProfileService:
-    """档案读写/编辑的唯一入口。extkeys.Pad 每次操作开新句柄，用锁串行。"""
+BACKUP_KEEP = 30
+_BACKUP_RE = re.compile(r"^slot([0-3])_(\d{8}_\d{6}_\d{6})_([a-z0-9-]+)\.bin$")
 
-    def __init__(self):
+
+def _default_backup_dir():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "Apex5Unleashed", "profile_backups")
+
+
+class ProfileService:
+    """档案读写/编辑的唯一入口。extkeys.Pad 每次操作开新句柄，用锁串行。
+
+    v0.4.4：每次写手柄前先把这一槽的原档案存一份到 %APPDATA%\\Apex5Unleashed\\profile_backups\\
+    （保留最近 BACKUP_KEEP 份），可以一键撤销；写入前过 validate_blob。"""
+
+    def __init__(self, backup_dir=None):
         self._lock = threading.Lock()
+        self.backup_dir = backup_dir or _default_backup_dir()
+
+    # ---- 写前备份 / 撤销 ----
+    def _backup(self, cfg, blob, reason):
+        os.makedirs(self.backup_dir, exist_ok=True)
+        t = time.time()
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(t)) + f"_{int(t * 1e6) % 1000000:06d}"
+        reason = re.sub(r"[^a-z0-9-]", "", (reason or "edit").lower())[:20] or "edit"
+        name = f"slot{cfg}_{stamp}_{reason}.bin"
+        with open(os.path.join(self.backup_dir, name), "wb") as f:
+            f.write(bytes(blob))
+        for old in self.list_backups()[BACKUP_KEEP:]:
+            try:
+                os.remove(os.path.join(self.backup_dir, old["name"]))
+            except OSError:
+                pass
+        return name
+
+    def list_backups(self, cfg_id=None):
+        """最新在前。"""
+        try:
+            names = os.listdir(self.backup_dir)
+        except OSError:
+            return []
+        out = []
+        for n in names:
+            m = _BACKUP_RE.match(n)
+            if not m:
+                continue
+            slot = int(m.group(1))
+            if cfg_id is not None and slot != cfg_id:
+                continue
+            ts = m.group(2)
+            out.append({"name": n, "slot": slot, "reason": m.group(3),
+                        "time": f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]} {ts[9:11]}:{ts[11:13]}:{ts[13:15]}",
+                        "_key": ts})
+        out.sort(key=lambda x: x["_key"], reverse=True)
+        for x in out:
+            x.pop("_key")
+        return out
+
+    def read_backup(self, name):
+        if not _BACKUP_RE.match(name or ""):
+            raise ValueError("备份文件名不对")
+        with open(os.path.join(self.backup_dir, name), "rb") as f:
+            blob = f.read()
+        if len(blob) != len(FACTORY_K5):
+            raise ValueError(f"备份长度异常（{len(blob)}B）")
+        return int(_BACKUP_RE.match(name).group(1)), blob
+
+    def restore_backup(self, name):
+        """把某份备份原样写回它原来的槽（写前照样再备份一次当前档，照样过检查）。"""
+        slot, src = self.read_backup(name)
+
+        def _overwrite(b, src=src):
+            b[:] = src
+        return self.edit(_overwrite, cfg_id=slot, reason="restore")
 
     def _read_live(self, pad, cfg_id):
         """读指定槽并把读操作引起的槽切换复原（163 读会把这个槽页成活跃槽）。"""
@@ -308,17 +435,20 @@ class ProfileService:
             blob = self._read_live(pad, cfg)
         return {"slot": cfg, "active": st["active"], **parse_profile(blob)}
 
-    def edit(self, mutator, cfg_id=None):
-        """读 → mutator(blob) 原地改 → 写/读回校验/应用/保存。返回新解析。"""
+    def edit(self, mutator, cfg_id=None, reason="edit"):
+        """读 → mutator(blob) 原地改 → 检查 → 备份原档 → 写/读回校验/应用/保存。返回新解析。"""
         with self._lock:
             pad = extkeys.Pad()
             st = pad.read_status()
             cfg = st["active"] if cfg_id is None else cfg_id
             if not 0 <= cfg < SLOTS:
                 raise ValueError("cfg_id")
-            blob = bytearray(pad.read_config(cfg))       # 读即页入，正合写回目标
+            original = bytes(pad.read_config(cfg))       # 读即页入，正合写回目标
+            blob = bytearray(original)
             old_version = blob[OFF_DATA_VERSION] | (blob[OFF_DATA_VERSION + 1] << 8)
             mutator(blob)
+            validate_blob(blob)
+            self._backup(cfg, original, reason)
             ver = self._commit(pad, blob, cfg, old_version)
             parsed = parse_profile(blob)
         return {"slot": cfg, "version": ver, **parsed}
@@ -326,6 +456,7 @@ class ProfileService:
     def _commit(self, pad, blob, cfg, old_version):
         """写（全量 42 包）→ 读回校验 → 应用 → 保存（慢，flash）。版本号 +1，
         0xFFFF 视为未写档从 0 起。与 extkeys.ExtKeyMapper._commit 同款（真机已验证）。"""
+        validate_blob(blob)                              # 兜底：任何调用方都过同一道闸
         ver = 0 if old_version == 0xFFFF else (old_version + 1) & 0xFFFF
         blob[OFF_DATA_VERSION:OFF_DATA_VERSION + 2] = struct.pack("<H", ver)
         packs = [bytes(blob[i:i + extkeys.PKG]) for i in range(0, len(blob), extkeys.PKG)]
@@ -379,7 +510,8 @@ class ProfileService:
         with self._lock:
             pad = extkeys.Pad()
             st = pad.read_status()
-            blob = bytearray(normalise_for_switch(pad.read_config(cfg_id)))
+            blob = bytearray(normalise_for_switch(bytearray(pad.read_config(cfg_id))))
+            validate_blob(blob)
             ver = (blob[OFF_DATA_VERSION] | (blob[OFF_DATA_VERSION + 1] << 8))
             ver = 1 if ver == 0xFFFF else (ver + 1) & 0xFFFF
             blob[OFF_DATA_VERSION:OFF_DATA_VERSION + 2] = struct.pack("<H", ver)
@@ -414,6 +546,7 @@ class ProfileService:
             st = pad.read_status()
             blob = bytearray(pad.read_config(cfg_id))   # 页入目标槽
             old = blob[OFF_DATA_VERSION] | (blob[OFF_DATA_VERSION + 1] << 8)
+            self._backup(cfg_id, blob, "factory")
             fresh = bytearray(factory_blob(cfg_id))
             ver = self._commit(pad, fresh, cfg_id, old)
         return {"ok": True, "slot": cfg_id, "version": ver,
@@ -424,6 +557,9 @@ class ProfileService:
         with self._lock:
             pad = extkeys.Pad()
             st = pad.read_status()
+            for cfg in range(SLOTS):                     # v0.4.4：重置前四槽各备份一份
+                self._backup(cfg, self._read_live(pad, cfg), "factory-all")
+            pad.apply(st["active"])
             if not any(b[2] == 175 for b in pad.exchange(extkeys.build(175, bytes([0])), wait=12.0)):
                 raise RuntimeError("175 无 ACK")
             extkeys.enable_raw_stream(pad)

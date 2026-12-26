@@ -145,20 +145,50 @@ def build_explab_router(ctx):
 
     @r.post("/api/exp/profile/stick")
     def exp_profile_stick(req: ExpStickReq):
+        """v0.4.4：只开放预设「默认」（= 出厂直线，字节与出厂档案逐字相同，离线可验证）。
+        即时/延迟预设和自定义曲线（死区/边缘/控制点）在真机核实前暂停写入。"""
         try:
             require_real(engine)
+            if req.preset != _profile.CURVE_DEFAULT:
+                raise ValueError("本版只开放「默认」曲线；即时/延迟和自定义曲线等真机核实后再开放")
             return {"ok": True, **_profile.SERVICE.edit(
-                lambda b: _profile.set_stick(b, req.side, req.preset, req.center, req.edge,
-                                             tuple(req.p1), tuple(req.p2), req.is_round))}
+                lambda b: _profile.set_stick(b, req.side, req.preset), reason="stick")}
+        except Exception as e:
+            return err(e)
+
+    @r.post("/api/exp/profile/stick-reset")
+    def exp_profile_stick_reset():
+        """两侧摇杆恢复出厂直线（只动摇杆曲线，键位/宏/灯光不动）。"""
+        try:
+            require_real(engine)
+            return {"ok": True, **_profile.SERVICE.edit(_profile.reset_sticks, reason="stick-reset")}
+        except Exception as e:
+            return err(e)
+
+    class ExpRestoreReq(BaseModel):
+        name: str
+
+    @r.get("/api/exp/profile/backups")
+    def exp_profile_backups():
+        return {"ok": True, "dir": _profile.SERVICE.backup_dir,
+                "backups": _profile.SERVICE.list_backups()}
+
+    @r.post("/api/exp/profile/restore")
+    def exp_profile_restore(req: ExpRestoreReq):
+        """把一份写前备份原样写回它原来的槽。"""
+        try:
+            require_real(engine)
+            return {"ok": True, **_profile.SERVICE.restore_backup(req.name)}
         except Exception as e:
             return err(e)
 
     @r.post("/api/exp/profile/trigger-curve")
     def exp_profile_trigger(req: ExpTriggerCurveReq):
+        """v0.4.4 暂停：控制点公式和 openflydigi（照官方 ControllerRepository）不一致，
+        写出的是官方工具从不产生的组合；真机核实前不写。"""
         try:
             require_real(engine)
-            return {"ok": True, **_profile.SERVICE.edit(
-                lambda b: _profile.set_trigger_curve(b, req.side, req.zero, req.end))}
+            raise ValueError("扳机行程曲线本版暂停写入（控制点公式待真机核实）。需要调请先用飞智空间站")
         except Exception as e:
             return err(e)
 
@@ -173,7 +203,7 @@ def build_explab_router(ctx):
             return {"ok": True, **_profile.SERVICE.edit(
                 lambda b: _profile.set_motion(b, req.target, req.enable_key,
                                               req.enable_type, req.dead_zone,
-                                              req.sens_x, req.sens_y))}
+                                              req.sens_x, req.sens_y), reason="motion")}
         except Exception as e:
             return err(e)
 
@@ -182,7 +212,7 @@ def build_explab_router(ctx):
         try:
             require_real(engine)
             return {"ok": True, **_profile.SERVICE.edit(
-                lambda b: _profile.set_grip_vib(b, req.enabled, req.left, req.right))}
+                lambda b: _profile.set_grip_vib(b, req.enabled, req.left, req.right), reason="gripvib")}
         except Exception as e:
             return err(e)
 
@@ -191,7 +221,7 @@ def build_explab_router(ctx):
         try:
             require_real(engine)
             return {"ok": True, **_profile.SERVICE.edit(
-                lambda b: _profile.set_title(b, req.title))}
+                lambda b: _profile.set_title(b, req.title), reason="title")}
         except Exception as e:
             return err(e)
 
@@ -448,7 +478,7 @@ def build_explab_router(ctx):
 
             def _overwrite(b, src=bytes(blob)):
                 b[:] = src
-            return {"ok": True, **_profile.SERVICE.edit(_overwrite)}
+            return {"ok": True, **_profile.SERVICE.edit(_overwrite, reason="sharecode")}
         except Exception as e:
             return err(e)
 
@@ -459,7 +489,8 @@ def build_explab_router(ctx):
             if req.op == "sample":
                 return {"ok": True, **diag_svc.sample(req.seconds)}
             if req.op == "adccalib":
-                return {"ok": True, **diag_svc.adc_calib(req.stage)}
+                raise ValueError("ADC 校准本版已下架（cmd240 报文未经真机验证）。"
+                                 "需要校准请用飞智空间站的测试页")
             if req.op == "autocal":
                 return {"ok": True, **diag_svc.autocal(req.on)}
             raise ValueError("op")

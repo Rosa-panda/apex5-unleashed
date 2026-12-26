@@ -31,7 +31,7 @@ FEATURES = [
      "desc": "把游戏发来的灯光指令翻译成手柄灯效——官方软件静默丢弃的部分。",
      "enabled": True},
     {"id": "diagnostics", "tier": 2, "plan": "#9", "title": "摇杆体检与校准",
-     "desc": "实时散点图 + 画圆误差报告 + 一键 ADC 校准 + 回报率实测。",
+     "desc": "实时散点图 + 画圆误差报告 + 回报率实测（ADC 校准 v0.4.4 下架，待真机验证）。",
      "enabled": True},
     {"id": "slots", "tier": 2, "plan": "#10", "title": "4 配置槽快切",
      "desc": "四套板载配置管理 + fn+A/B/X/Y 手柄端快切开关。",

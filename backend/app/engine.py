@@ -91,6 +91,8 @@ class Engine:
         self._last_external = 0.0
         self._last_proc_scan = 0.0          # 上次进程扫描时刻（tasklist 节流用）
         self._bg_process_hint = None
+        self._procs_found = set()           # 最近一次进程扫描看到的接管方（中文名）
+        self._hold_hint_sent = False        # 「空间站在用，不自动收回」只提示一次
         self._last_raw = {}
         self._rumble_timer = None
         self._worker = None
@@ -814,6 +816,7 @@ class Engine:
             ).stdout.decode("gbk", "ignore").lower()   # tasklist=GBK，PYTHONUTF8 下 text=True 必炸
         except Exception:
             return
+        self._procs_found = {cn for en, cn in PROXY_NAMES.items() if en.lower() in out}
         found = next((cn for en, cn in PROXY_NAMES.items() if en.lower() in out), None)
 
         if found:
@@ -830,12 +833,26 @@ class Engine:
     def maybe_release_proxy(self):
         """外部命令空闲超时 → 对方已停手 → 自动接管回来并重放账本。"""
         if self.proxy["holder"] != "external":
+            self._hold_hint_sent = False
             return
         if time.monotonic() - self._last_external < PROXY_RELEASE_TIMEOUT:
+            return
+        if self.official_busy():
+            # v0.4.4：飞智空间站在跑、且这次不是它接入时的例行初始化 → 它可能在更新固件
+            # 或校准，15s 安静不代表做完了。不自动抢回，等用户自己点「夺回」。
+            if not self._hold_hint_sent:
+                self._hold_hint_sent = True
+                self._emit("info", detail="飞智空间站正在用手柄（可能在更新固件或校准），"
+                                          "不会自动收回；用完后点「夺回」")
             return
         why = ("飞智空间站初始化结束，已自动接管回来" if self.proxy.get("mild")
                else f"外部已停止（{PROXY_RELEASE_TIMEOUT:.0f}s 无活动），自动接管回来")
         self._reclaim(why)
+
+    def official_busy(self):
+        """外部接管方是飞智空间站本体操作（非 ADR-023 的接入初始化指纹）。"""
+        return (self.proxy["holder"] == "external" and not self.proxy.get("mild")
+                and "飞智空间站" in self._procs_found)
 
     def reclaim(self):
         """用户手动夺回。立即生效。"""

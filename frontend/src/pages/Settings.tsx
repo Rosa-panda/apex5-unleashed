@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { api } from '../api'
 import type { VibFixStatus } from '../api'
+import StickRescue from '../components/StickRescue'
+import { setExpLabVisible, useExpLabVisible } from '../explabPref'
 
 function Toggle({ on, onChange, label, desc }: {
   on: boolean
@@ -35,6 +37,7 @@ export default function Settings() {
   const [cache, setCache] = useState<{ count: number; bytes: number } | null>(null)
   const [vibfix, setVibfix] = useState<VibFixStatus | null>(null)
   const [msg, setMsg] = useState('')
+  const showLab = useExpLabVisible()
 
   const load = useCallback(() => {
     api.games().then(g => {
@@ -74,6 +77,26 @@ export default function Settings() {
         </div>
         <div className="mt-2 text-[11px] text-text-low">
           两个开关都会记住（重启不丢）；适配优先级：官方适配 &gt; 通用联动 &gt; 标准模式。
+        </div>
+      </div>
+
+      {/* ---------- 摇杆救援（v0.4.4） ---------- */}
+      <div className="card p-5">
+        <div className="mb-3 flex items-center gap-2 text-[12px] text-text-mid">
+          <Gamepad2 size={14} className="text-accent" /> 摇杆漂移 / 推满不回中
+        </div>
+        <StickRescue />
+      </div>
+
+      {/* ---------- 测试区开关（v0.4.4 默认隐藏） ---------- */}
+      <div className="card p-5">
+        <div className="space-y-2">
+          <Toggle on={showLab} label="显示测试区"
+            desc="测试区是还没在真机上验证完的实验功能，有些会改写手柄里存的配置。默认隐藏，确实需要再打开。"
+            onChange={v => {
+              if (v && !window.confirm('测试区里的功能还没在真机上验证完，可能改写手柄里的配置。确定显示？')) return
+              setExpLabVisible(v); flash(v ? '✓ 测试区已显示' : '✓ 测试区已隐藏')
+            }} />
         </div>
       </div>
 

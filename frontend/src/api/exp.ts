@@ -13,6 +13,10 @@ export const exp = {
     post('/api/exp/profile/turbo', { kid, mode, freq }) as Promise<any>,
   expStick: (side: string, body: Record<string, unknown>) =>
     post('/api/exp/profile/stick', { side, ...body }) as Promise<any>,
+  // 写 flash 慢：放宽超时，免得前端超时重试把同一次写入发两遍
+  expStickReset: () => post('/api/exp/profile/stick-reset', {}, 20000) as Promise<any>,
+  expBackups: () => get('/api/exp/profile/backups') as Promise<any>,
+  expRestore: (name: string) => post('/api/exp/profile/restore', { name }, 20000) as Promise<any>,
   expTriggerCurve: (side: string, zero: number, end: number) =>
     post('/api/exp/profile/trigger-curve', { side, zero, end }) as Promise<any>,
   expMotion: (body: Record<string, unknown>) =>
@@ -25,7 +29,7 @@ export const exp = {
   expSlotApply: (slot: number) => post('/api/exp/slots/apply', { slot }) as Promise<any>,
   expFactorySlot: (slot: number, confirm: string) =>
     post('/api/exp/factoryreset/slot', { slot, confirm }) as Promise<any>,
-  expFactoryAll: (confirm: string) => post('/api/exp/factoryreset/all', { confirm }) as Promise<any>,
+  expFactoryAll: (confirm: string) => post('/api/exp/factoryreset/all', { confirm }, 40000) as Promise<any>,
   expDevCfg: () => get('/api/exp/devcfg') as Promise<any>,
   expSetting: (op: string, body: Record<string, unknown> = {}) =>
     post('/api/exp/devcfg/setting', { op, ...body }) as Promise<any>,
