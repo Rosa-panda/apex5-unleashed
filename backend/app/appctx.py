@@ -82,6 +82,7 @@ class AppContext:
         # service 只做端点接线，决策/心跳/看门狗全在 RawStreamHub ----
         _raw = rawstream.RawStreamHub(engine)
         self.raw = _raw
+        _diag_svc.raw = _raw                # 校准救援期间占 0xEF 流
 
         # ---- 体感中心总闸（motionmaster.py，ADR-029 B1 抽出；原 ADR-028）----
         # 构造内完成：持久态恢复（DSU start → _raw.eval）+ 看门狗启动 + motion_to_ws

@@ -19,7 +19,7 @@ class RawStreamHub:
         self.timeout = timeout
         self.watchdog_interval = watchdog_interval
         self.demands = {"master": False, "macro": False, "manual": False,
-                        "extkeymap": False}
+                        "extkeymap": False, "calib": False}
         self.padlive = 0.0          # 拓展键监听最近一次心跳（monotonic），0=无
         self._lock = threading.Lock()
 
@@ -32,7 +32,7 @@ class RawStreamHub:
         with self._lock:
             fresh = time.monotonic() - self.padlive < self.timeout
         d = self.demands
-        return bool(d["master"] or d["macro"] or d["manual"] or d["extkeymap"] or fresh)
+        return bool(d["master"] or d["macro"] or d["manual"] or d["extkeymap"] or d["calib"] or fresh)
 
     def eval(self, source="eval"):
         """按需求决策流开关；只在期望态与实际不一致时下发 cmd17（防重复）。"""

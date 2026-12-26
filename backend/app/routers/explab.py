@@ -116,7 +116,7 @@ def build_explab_router(ctx):
         invert: list = None           # [pitch, yaw, roll]，None=不改动
 
     class ExpDiagReq(BaseModel):
-        op: str              # sample / adccalib / autocal
+        op: str              # sample / adccalib / autocal / calib_begin / calib_end / calib_status
         seconds: float = 5.0
         stage: str = "start"
         on: bool = False
@@ -491,6 +491,14 @@ def build_explab_router(ctx):
             if req.op == "adccalib":
                 raise ValueError("ADC 校准本版已下架（cmd240 报文未经真机验证）。"
                                  "需要校准请用飞智空间站的测试页")
+            if req.op == "calib_begin":
+                return {"ok": True, **diag_svc.calib_begin()}
+            if req.op == "calib_end":
+                return {"ok": True, **diag_svc.calib_end()}
+            if req.op == "calib_undo":
+                return {"ok": True, **diag_svc.calib_undo()}
+            if req.op == "calib_status":
+                return {"ok": True, **diag_svc.calib_status()}
             if req.op == "autocal":
                 return {"ok": True, **diag_svc.autocal(req.on)}
             raise ValueError("op")

@@ -52,7 +52,7 @@ export function DiagnosticsPanel() {
       )}
       <Row label="校准">
         <span className="text-[10px] text-amber-300">
-          ADC 校准本版已下架（cmd240 没经过真机验证，出错没法自救）。需要校准请用飞智空间站的测试页。
+          这里的 ADC 校准按钮已下架。摇杆超灵敏 / 漂移需要重新校准，请到「设置 → 摇杆漂移」里的「重新校准摇杆」。
         </span>
       </Row>
       <Row label="自动校准">
